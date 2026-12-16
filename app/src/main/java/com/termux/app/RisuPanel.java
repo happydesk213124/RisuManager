@@ -281,16 +281,31 @@ final class RisuPanel {
             String status=pending.equals(p.folder)?"준비 중":busy?(running?(ready.contains(p.folder)?"실행 중":"시작 중"):"작업 중"):installed?"중지됨":"미설치";
             label(h,"●  "+status,13,busy?MINT:SOFT,false);
             favorites.button(h,p.folder,p.name,this::render);
-            label(c,"로컬"+"  ·  "+p.port+"   /   "+version(p),13,SOFT,false);
-            if(!p.branch.isEmpty())label(c,"브랜치  "+p.branch,13,SOFT,false);
+            LinearLayout details=c;
+            if(p.archive() && (installed || p.file("data").isDirectory() || running)){
+                LinearLayout info=row(c);
+                details=column();
+                info.addView(details,new LinearLayout.LayoutParams(0,-2,2));
+                boolean stopping=s.risuJobs.containsKey(ArchiveControls.ID);
+                button(info,stopping?"종료 중…":"강제 중지",0xff683539,()->{
+                    if(stopping || !pending.isEmpty() || (busy && !running)){toast("진행 중인 작업을 기다려 주세요.");return;}
+                    ArchiveControls.confirm(a,()->{
+                        Profile task=new Profile(ArchiveControls.ID,AC_REPO,p.port);
+                        task.name="아카센";
+                        prepare(task,ArchiveControls.ACTION);
+                    });
+                },true);
+            }
+            label(details,"로컬"+"  ·  "+p.port+"   /   "+version(p),13,SOFT,false);
+            if(!p.branch.isEmpty())label(details,"브랜치  "+p.branch,13,SOFT,false);
             boolean newer=p.update!=null && p.update.newer;
             if(p.recipe==null && installed && (!busy || running)){
                 String summary=checking.contains(p)?"버전 확인 중…":p.update==null?"버전 확인 필요":p.update.status+"  ›";
-                label(c,summary,14,newer?MINT:SOFT,false).setOnClickListener(v->updateDialog(p));
+                label(details,summary,14,newer?MINT:SOFT,false).setOnClickListener(v->updateDialog(p));
             }
             String last=prefs.getString("last."+p.folder,"");
             if(!busy && !last.isEmpty() && !last.endsWith("· 0") && !last.endsWith("· 130"))
-                label(c,"최근 종료 코드  "+last+"   ·   터미널 로그 확인",12,RED,false);
+                label(details,"최근 종료 코드  "+last+"   ·   터미널 로그 확인",12,RED,false);
             LinearLayout buttons=row(c);
             if(busy) {
                 if(running && ready.contains(p.folder)) button(buttons,p.archive()?"연결":"접속",MINT,()->{
@@ -308,7 +323,6 @@ final class RisuPanel {
                 if(installed) button(buttons,newer?"업데이트":"버전 정보",newer?BLUE:DIM,()->updateDialog(p),true);
                 button(buttons,"설정",DIM,()->edit(p),true);
             }
-            if(p.archive() && installed && !busy)button(row(c),"플러그인 JS · 연결 안내",DIM,()->archiveHelp(p),true);
             if(running && ready.contains(p.folder)) {
                 TerminalSession share=s.risuJobs.get("@https/"+p.folder);
                 if(share!=null) {
@@ -371,19 +385,7 @@ final class RisuPanel {
 
     void archiveHelp(Profile p){
         String version=RisuUpdate.read(p.file("current"));
-        AlertDialog.Builder help=new AlertDialog.Builder(a).setTitle("아카센 연결 · v"+version)
-            .setMessage("1. JS 다운로드 후 리수 → 플러그인 → ＋에서 archive-center-2.js를 등록하세요.\n\n"+
-                "2. 채팅 ≡ → Archive Center 2 → 연결에서 주소를 입력하세요.\n"+p.url()+
-                "\n\n3. 접속 토큰이 필요하면 아카센 로그를 확인하세요. 토큰과 백업은 공유하지 마세요.\n\n"+
-                "리수에 설치된 JS 버전은 리수 플러그인 화면에서 별도로 확인하세요.")
-            .setNegativeButton("닫기",null);
-        if(RisuUpdate.numeric(version))
-            help.setPositiveButton("JS 다운로드",(d,i)->browse("https://github.com/"+AC_REPO+"/releases/download/v"+version+"/archive-center-2.js"));
-        help.setNeutralButton("주소 복사",(d,i)->{
-            ((android.content.ClipboardManager)a.getSystemService(Context.CLIPBOARD_SERVICE))
-                .setPrimaryClip(ClipData.newPlainText("AC2",p.url()));
-            toast("아카센 주소를 복사했습니다.");
-        }).show();
+        ArchiveControls.guide(a,version,p.url(),this::browse);
     }
 
     void share(Profile p) {
@@ -503,6 +505,7 @@ final class RisuPanel {
             advanced.setOnClickListener(v->{dialog.dismiss();recipe(null);});
         }
         if(!adding){
+            if(p.archive())ArchiveControls.addGuide(a,box,RisuUpdate.read(p.file("current")),p.url(),this::browse);
             Button backup=new Button(a); backup.setText("백업 관리"); box.addView(backup);
             backup.setOnClickListener(v->{dialog.dismiss();manageBackups(p);});
         }
@@ -613,7 +616,7 @@ final class RisuPanel {
 
     void launch(Profile p,String action){
         TermuxService s=a.getTermuxService();
-        if(s==null||s.risuJobs.containsKey(p.folder)||!pending.isEmpty()){toast("작업을 준비하고 있습니다.");return;}
+        if(s==null||s.risuJobs.containsKey(p.folder)||!pending.isEmpty()||(p.archive()&&s.risuJobs.containsKey(ArchiveControls.ID))){toast("작업을 준비하고 있습니다.");return;}
         if(action.equals("reset") && s.risuJobs.containsKey("@https/"+p.folder)){
             toast("HTTPS 공유를 먼저 닫아 주세요.");return;
         }

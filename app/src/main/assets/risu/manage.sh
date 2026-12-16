@@ -37,6 +37,93 @@ if [[ $folder =~ ^Custom-[a-f0-9]{32}$ && $repo == @recipe && ( $action == insta
     exit 0
 fi
 valid_folder() { [[ $folder == ArchiveCenter2@local || $folder =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]*$ ]]; }
+# Only target the packaged AC2 executable and its private database. A PID
+# saved before Termux exited may now belong to a different server.
+ac_process() {
+    local proc=/proc/$1 exe kind arg prev= found=0
+    local -a args=()
+    [[ -O $proc && -r $proc/cmdline ]] || return 1
+    exe=$(readlink "$proc/exe" 2>/dev/null) || return 1
+    mapfile -d '' -t args 2>/dev/null < "$proc/cmdline" || return 1
+    # termux-exec may launch both binaries through Android's system linker.
+    if [[ $exe == /apex/com.android.runtime/bin/linker64 || $exe == /system/bin/linker64 ]]; then
+        exe=${args[0]:-}
+        [[ $exe == "$PREFIX/bin/mariadbd" || $exe == "$root/versions/"*/bin/ac2 ]] || return 1
+        awk -v path="$exe" '$2 ~ /x/ && $6 == path {ok=1; exit} END {exit !ok}' "$proc/maps" 2>/dev/null || return 1
+    fi
+    if [[ $exe == "$PREFIX/bin/mariadbd" ]]; then
+        kind=db
+    elif [[ $exe == "$root/versions/"*/bin/ac2 ]]; then
+        kind=server
+    else
+        return 1
+    fi
+    for arg in "${args[@]}"; do
+        if [[ $kind == db ]]; then
+            if [[ $arg == --datadir=* ]]; then
+                [[ $arg == "--datadir=$root/data/mariadb" ]] || return 1
+                found=1
+            fi
+        elif [[ $prev == -data ]]; then
+            [[ $arg == "$root/data" ]] || return 1
+            found=1
+        fi
+        prev=$arg
+    done
+    [[ $found == 1 && $kind == "$2" ]]
+}
+ac_stop() {
+    local kind=$1 tries=$2 proc pid n stamp
+    local -A waiting=()
+    for proc in /proc/[0-9]*; do
+        pid=${proc##*/}
+        [[ -O $proc && $pid != 1 ]] || continue
+        ac_process "$pid" "$kind" || continue
+        stamp=$(cut -d' ' -f22 "$proc/stat" 2>/dev/null) || continue
+        [[ $stamp =~ ^[0-9]+$ ]] || continue
+        echo "아카센 $kind · TERM ($pid)"
+        kill -TERM "$pid" 2>/dev/null || ! ac_process "$pid" "$kind" || die '종료 권한을 확인하세요.'
+        waiting[$pid]=$stamp
+    done
+    for ((n=0; n<=tries; n++)); do
+        for pid in "${!waiting[@]}"; do
+            # Never escalate against a newly launched process, even on PID reuse.
+            if ! ac_process "$pid" "$kind" || [[ $(cut -d' ' -f22 "/proc/$pid/stat" 2>/dev/null) != "${waiting[$pid]}" ]]; then
+                unset 'waiting[$pid]'
+            elif ((n==tries)); then
+                echo "아카센 $kind · KILL ($pid)"
+                kill -KILL "$pid" 2>/dev/null || ! ac_process "$pid" "$kind" || die '종료 권한을 확인하세요.'
+            fi
+        done
+        (( ${#waiting[@]} )) || return 0
+        sleep 1
+    done
+    for pid in "${!waiting[@]}"; do
+        if ac_process "$pid" "$kind"; then die '종료되지 않은 아카센 프로세스가 있습니다.'; fi
+    done
+}
+if [[ $action == ac-stop ]]; then
+    [[ $folder == @ac-stop && $repo == Flazer31/archive-center-2 ]] || die '아카센 전용 작업입니다.'
+    root="$HOME/ArchiveCenter2@local"
+    [[ ! -L $root && ! -L $root/data && ! -L $root/versions && ! -L $root/data/mariadb ]] || die '아카센 경로를 확인하세요.'
+    [[ -O /proc/$$ && -r /proc/$$/cmdline && -e /proc/$$/exe ]] || die '실행 정보를 확인할 수 없습니다.'
+    echo '아카센 종료 확인 중 · 저장이 끝날 때까지 기다려 주세요.'
+    ac_stop server 18
+    ac_stop db 20
+    for file in "$root/data/backend.pid" "$root/data"/mariadb-*.pid; do
+        [[ -s $file && ! -L $file ]] || continue
+        pid=$(cat "$file" 2>/dev/null) || continue
+        if [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
+            if [[ ! -e /proc/$pid/exe || ! -r /proc/$pid/cmdline ]]; then
+                die '실행 정보를 확인할 수 없어 해당 프로세스를 종료하지 않았습니다.'
+            fi
+            if ac_process "$pid" server || ac_process "$pid" db; then die '아카센 실행 상태를 다시 확인하세요.'; fi
+        fi
+    done
+    echo '아카센 종료 확인 완료'
+    exit 0
+fi
+
 if [[ $folder == ArchiveCenter2@local ]]; then
     [[ $repo == Flazer31/archive-center-2 && ! -L $root && ! -L $root/data && ! -L $root/versions && ! -L $root/current ]] ||
         die '아카센 설치 경로를 확인하세요.'
@@ -44,7 +131,10 @@ if [[ $folder == ArchiveCenter2@local ]]; then
         [[ -s $pidfile ]] || continue
         pid=$(cat "$pidfile")
         if [[ $pid =~ ^[1-9][0-9]*$ ]] && kill -0 "$pid" 2>/dev/null; then
-            die '아카센과 MariaDB가 완전히 종료된 후 다시 시도하세요.'
+            if ac_process "$pid" server || ac_process "$pid" db; then
+                die '아카센을 먼저 중지하세요. 세션이 없으면 아카센 카드에서 강제 중지를 누르세요.'
+            fi
+            [[ -r /proc/$pid/cmdline && -e /proc/$pid/exe ]] || die '기존 프로세스의 실행 정보를 확인할 수 없습니다.'
         fi
     done
     if [[ $action == install || $action == update || $action == run ]]; then
@@ -223,7 +313,7 @@ post_bridge() {
         [[ -f "$library" && ! -L "$library" ]] || die '서버 라이브러리를 확인하세요.'
         chmod 400 "$library"
         [[ ! -w "$library" ]] || die '읽기 전용 설정에 실패했습니다.'
-        echo "Risu Manager 0.129.0 · 서버 권한 $(stat -c '%a' "$library")"
+        echo "Risu Manager 0.130.0 · 서버 권한 $(stat -c '%a' "$library")"
     fi
     LD_PRELOAD= LD_LIBRARY_PATH= CLASSPATH="$manager_apk" /system/bin/app_process /system/bin dev.risupost.local.NativeServer "$@"
 }

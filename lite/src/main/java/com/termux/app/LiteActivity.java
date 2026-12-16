@@ -80,7 +80,7 @@ public class LiteActivity extends Activity {
     }
     void refresh(){
         if(checkSelfPermission(PERM)!=0){ready=false;status="Termux 권한 필요";render();return;}
-        List<String> ids=new ArrayList<>(Arrays.asList("status",TS,"@login"));
+        List<String> ids=new ArrayList<>(Arrays.asList("status",TS,"@login",ArchiveControls.ID));
         for(String id:profiles.keySet()){ids.add(id);ids.add("@https-"+id);}
         send(true,ids.toArray(new String[0]));
     }
@@ -140,6 +140,7 @@ public class LiteActivity extends Activity {
         if(action.equals("ts-install")&&Build.VERSION.SDK_INT<30){toast("Android 11 이상이 필요합니다.");return;}
         if(action.equals("ts-serve")&&(!"run".equals(jobs.get(id.substring(7)))||!"ts-run".equals(jobs.get(TS)))){toast("서버와 Tailscale을 먼저 실행하세요.");return;}
         if(jobs.containsKey("@https-"+id)&&!action.equals("run")){toast("HTTPS를 먼저 중지하세요.");return;}
+        if(id.equals(AC)&&jobs.containsKey(ArchiveControls.ID)){toast("아카센 종료 중입니다.");return;}
         if(jobs.containsKey(id)){toast("실행 중인 작업을 먼저 중지하세요.");return;}
         RisuUpdate update=updates.get(id);
         try{
@@ -198,6 +199,7 @@ public class LiteActivity extends Activity {
         repo.setText(p.optString("repo"));branch.setText(p.optString("branch"));
         port.setText(""+p.optInt("port",next()));port.setInputType(2);
         repo.setEnabled(fresh);branch.setEnabled(fresh);
+        if(id.equals(AC))ArchiveControls.addGuide(this,box,versions.getOrDefault(id,"-"),"http://127.0.0.1:"+p.optInt("port"),this::open);
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(fresh?"PocketRisu 포크 추가":"프로필 · 포트 설정")
             .setView(box).setPositiveButton("저장",null).setNegativeButton("취소",null);
         if(!fresh&&!versions.getOrDefault(id,"-").equals("-"))b.setNegativeButton("폴더 초기화",(d,i)->confirm("~/"+id+" 안의 모든 파일과 데이터를 영구 삭제할까요? 실행 중인 서버를 중지하고 외부에 먼저 백업하세요.",()->execute("reset",id,p)));
@@ -232,7 +234,21 @@ public class LiteActivity extends Activity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);box.addView(header);
         TextView title=new TextView(this);title.setText(name);title.setTextSize(20);title.setTextColor(0xff92f4da);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         if(id!=null)favorites.button(header,id,name,this::render);
-        TextView sub=new TextView(this);sub.setText(info);sub.setTextColor(0xffc1d1d3);sub.setPadding(0,dp(4),0,dp(6));box.addView(sub);
+        TextView sub=new TextView(this);sub.setText(info);sub.setTextColor(0xffc1d1d3);sub.setPadding(0,dp(4),0,dp(6));
+        if(AC.equals(id)){
+            LinearLayout infoRow=new LinearLayout(this);infoRow.setGravity(Gravity.CENTER_VERTICAL);box.addView(infoRow);
+            infoRow.addView(sub,new LinearLayout.LayoutParams(0,-2,3));
+            boolean stopping=jobs.containsKey(ArchiveControls.ID);
+            Button stop=new Button(this);stop.setText(stopping?"종료 중…":"강제 중지");stop.setTextSize(13);stop.setPadding(0,0,0,0);
+            GradientDrawable fill=new GradientDrawable();fill.setColor(0xff683539);fill.setCornerRadius(dp(10));stop.setBackground(fill);
+            stop.setTextColor(0xffffecec);
+            LinearLayout.LayoutParams lpStop=new LinearLayout.LayoutParams(0,dp(46),1);
+            lpStop.setMargins(dp(2),0,dp(2),dp(3));infoRow.addView(stop,lpStop);
+            stop.setOnClickListener(v->{
+                if(stopping || (jobs.containsKey(AC) && !"run".equals(jobs.get(AC)))){toast("진행 중인 작업을 기다려 주세요.");return;}
+                ArchiveControls.confirm(this,()->execute(ArchiveControls.ACTION,ArchiveControls.ID,profiles.get(AC)));
+            });
+        }else box.addView(sub);
         return box;
     }
     void row(LinearLayout box,Object... items){
@@ -281,7 +297,6 @@ public class LiteActivity extends Activity {
                     .setPositiveButton("GitHub",(d,i)->open(u.link)).setNegativeButton("닫기",null).show());
                 if(!custom&&!version.equals("-"))Collections.addAll(actions,"백업 관리",(Runnable)()->send(true,"backups",id));
                 if(!actions.isEmpty())row(box,actions.toArray());
-                if(id.equals(AC)&&RisuUpdate.numeric(version))row(box,"아카센 JS 플러그인",(Runnable)()->open("https://github.com/Flazer31/archive-center-2/releases/tag/v"+version));
             }
         }
 

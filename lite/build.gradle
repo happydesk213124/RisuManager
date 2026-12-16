@@ -6,8 +6,8 @@ android {
         applicationId 'dev.risu.manager.lite'
         minSdkVersion 24
         targetSdkVersion 34
-        versionCode 129
-        versionName '0.129.0'
+        versionCode 130
+        versionName '0.130.0'
     }
     sourceSets.main.java.srcDir '../common/java'
     sourceSets.main.res.srcDir '../common/res'
