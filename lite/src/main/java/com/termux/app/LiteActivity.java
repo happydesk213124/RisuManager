@@ -50,7 +50,7 @@ public class LiteActivity extends Activity {
         upgrade=new ManagerUpgrade(this,"Lite",this::render);
         render();upgrade.check(false);
     }
-    @Override protected void onResume(){super.onResume();refresh();}
+    @Override protected void onResume(){super.onResume();foreground=true;refresh();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
@@ -103,8 +103,45 @@ public class LiteActivity extends Activity {
             if(!bg||params[0].equals("stop"))handler.postDelayed(()->{if(hasWindowFocus())refresh();},1200);
         }catch(Exception e){ready=false;status="Termux 연결 설정을 확인하세요";render();}
     }
+    private java.security.PrivateKey tokenKey;
+    private int tokenRequest;
+    private boolean foreground;
+
+    @Override protected void onPause(){
+        foreground=false;
+        tokenKey=null;
+        tokenRequest++;
+        super.onPause();
+    }
+
+    void requestToken(){
+        if(!ready){setup();return;}
+        int request=++tokenRequest;
+        new Thread(()->{
+            try{
+                java.security.KeyPair pair=TokenBridge.generate();
+                runOnUiThread(()->{
+                    if(!foreground||request!=tokenRequest)return;
+                    tokenKey=pair.getPrivate();
+                    send(true,"ac-token",AC,getApplicationInfo().sourceDir,
+                        Base64.encodeToString(pair.getPublic().getEncoded(),Base64.NO_WRAP));
+                    handler.postDelayed(()->{
+                        if(request==tokenRequest&&tokenKey!=null){tokenKey=null;toast(ArchiveToken.ERROR);}
+                    },15000);
+                });
+            }catch(Exception e){runOnUiThread(()->{if(request==tokenRequest)toast(ArchiveToken.ERROR);});}
+        },"ArchiveToken").start();
+    }
+
     void result(String action,String id,Bundle result){
         String out=result==null?"":result.getString("stdout","");
+        if(action.equals("ac-token")){
+            if(!foreground||tokenKey==null||!AC.equals(id))return;
+            try{ArchiveToken.show(this,TokenBridge.decrypt(tokenKey,out.trim()));}
+            catch(Exception e){toast(ArchiveToken.ERROR);}
+            finally{tokenKey=null;}
+            return;
+        }
         if(action.equals("status")){
             ready=out.startsWith("OK\n")&&result.getInt("exitCode",-1)==0;
             status=ready?"Termux 연결됨":"Termux 연결 설정을 확인하세요";
@@ -199,7 +236,7 @@ public class LiteActivity extends Activity {
         repo.setText(p.optString("repo"));branch.setText(p.optString("branch"));
         port.setText(""+p.optInt("port",next()));port.setInputType(2);
         repo.setEnabled(fresh);branch.setEnabled(fresh);
-        if(id.equals(AC))ArchiveControls.addGuide(this,box,versions.getOrDefault(id,"-"),"http://127.0.0.1:"+p.optInt("port"),this::open);
+        if(id.equals(AC))ArchiveControls.addGuide(this,box,versions.getOrDefault(id,"-"),"http://127.0.0.1:"+p.optInt("port"),this::open,this::requestToken);
         AlertDialog.Builder b=new AlertDialog.Builder(this).setTitle(fresh?"PocketRisu 포크 추가":"프로필 · 포트 설정")
             .setView(box).setPositiveButton("저장",null).setNegativeButton("취소",null);
         if(!fresh&&!versions.getOrDefault(id,"-").equals("-"))b.setNegativeButton("폴더 초기화",(d,i)->confirm("~/"+id+" 안의 모든 파일과 데이터를 영구 삭제할까요? 실행 중인 서버를 중지하고 외부에 먼저 백업하세요.",()->execute("reset",id,p)));
@@ -288,7 +325,8 @@ public class LiteActivity extends Activity {
             row(box,busy?"중지":missing?"설치":"실행",(Runnable)()->{if(busy)send(true,"stop",id);else task(id,missing?"install":"run");},
                 "열기",(Runnable)()->open("http://127.0.0.1:"+p.optInt("port")),
                 jobs.containsKey(https)?"HTTPS 중지":"HTTPS",(Runnable)()->{if(jobs.containsKey(https))send(true,"stop",https);else confirm("서버 비밀번호나 토큰을 먼저 설정하세요. Tailscale에서 접근 가능한 기기에 이 서버를 공유할까요?",()->execute("ts-serve",https,p));},
-                "설정",(Runnable)()->{if(busy||jobs.containsKey(https))toast("먼저 중지하세요.");else if(custom)recipe(id);else configure(id);});
+                "설정",(Runnable)()->{if(id.equals(AC)&&(busy||jobs.containsKey(https)))ArchiveControls.connection(this,version,"http://127.0.0.1:"+p.optInt("port"),this::open,this::requestToken);
+                    else if(busy||jobs.containsKey(https))toast("먼저 중지하세요.");else if(custom)recipe(id);else configure(id);});
             if(!busy){
                 List<Object> actions=new ArrayList<>();
                 if(custom&&!p.optString("install").isEmpty())Collections.addAll(actions,"설치",(Runnable)()->task(id,"install"));

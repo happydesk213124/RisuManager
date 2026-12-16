@@ -313,7 +313,7 @@ post_bridge() {
         [[ -f "$library" && ! -L "$library" ]] || die '서버 라이브러리를 확인하세요.'
         chmod 400 "$library"
         [[ ! -w "$library" ]] || die '읽기 전용 설정에 실패했습니다.'
-        echo "Risu Manager 0.130.0 · 서버 권한 $(stat -c '%a' "$library")"
+        echo "Risu Manager 0.131.0 · 서버 권한 $(stat -c '%a' "$library")"
     fi
     LD_PRELOAD= LD_LIBRARY_PATH= CLASSPATH="$manager_apk" /system/bin/app_process /system/bin dev.risupost.local.NativeServer "$@"
 }

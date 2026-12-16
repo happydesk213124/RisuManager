@@ -385,7 +385,7 @@ final class RisuPanel {
 
     void archiveHelp(Profile p){
         String version=RisuUpdate.read(p.file("current"));
-        ArchiveControls.guide(a,version,p.url(),this::browse);
+        ArchiveControls.connection(a,version,p.url(),this::browse,()->ArchiveToken.local(a,TERMUX_HOME_DIR_PATH));
     }
 
     void share(Profile p) {
@@ -505,7 +505,7 @@ final class RisuPanel {
             advanced.setOnClickListener(v->{dialog.dismiss();recipe(null);});
         }
         if(!adding){
-            if(p.archive())ArchiveControls.addGuide(a,box,RisuUpdate.read(p.file("current")),p.url(),this::browse);
+            if(p.archive())ArchiveControls.addGuide(a,box,RisuUpdate.read(p.file("current")),p.url(),this::browse,()->ArchiveToken.local(a,TERMUX_HOME_DIR_PATH));
             Button backup=new Button(a); backup.setText("백업 관리"); box.addView(backup);
             backup.setOnClickListener(v->{dialog.dismiss();manageBackups(p);});
         }
