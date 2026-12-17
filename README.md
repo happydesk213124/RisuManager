@@ -4,7 +4,7 @@ Android 휴대폰에서 RisuPost, PocketRisu, RisuBard, Archive Center 2 서버�
 
 > **기존 Termux나 Full을 삭제하면 서버 데이터와 내부 백업도 지워집니다.** 앱을 삭제하기 전에 PC나 앱 외부 저장소에 백업하고 파일이 열리는지 확인하세요.
 
-[최신 APK 다운로드](https://github.com/happydesk213124/RisuManager/releases/latest) · [설치와 사용법](RISU-MANAGER.md)
+[Full v0.131.0](https://github.com/happydesk213124/RisuManager/releases/tag/v0.131.0) · [Lite APK 다운로드](https://github.com/happydesk213124/RisuManager/releases/latest) · [설치와 사용법](RISU-MANAGER.md)
 
 | 에디션 | 설치 대상 |
 | --- | --- |
