@@ -48,13 +48,17 @@ final class RisuUpdate {
     }
 
     static JSONObject github(String endpoint)throws Exception{
-        HttpURLConnection con=(HttpURLConnection)new URL("https://api.github.com/repos/"+endpoint).openConnection();
+        return readJson("https://api.github.com/repos/"+endpoint);
+    }
+
+    static JSONObject readJson(String url)throws Exception{
+        HttpURLConnection con=(HttpURLConnection)new URL(url).openConnection();
         con.setRequestProperty("User-Agent","Risu-Manager-Android");
         con.setConnectTimeout(7000);
         con.setReadTimeout(9000);
         try{
             int code=con.getResponseCode();
-            if(code==404 && endpoint.endsWith("/releases/latest"))return null;
+            if(code==404 && url.endsWith("/releases/latest"))return null;
             if(code!=200)throw new IOException("HTTP "+code);
             try(Reader r=new InputStreamReader(con.getInputStream(),"UTF-8")){
                 return new JSONObject(contents(r));

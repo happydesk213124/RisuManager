@@ -58,7 +58,7 @@ public class LiteActivity extends Activity {
         upgrade=new ManagerUpgrade(this,"Lite",this::render);
         upgrade.check(false);render();
     }
-    @Override protected void onResume(){super.onResume();foreground=true;refresh();}
+    @Override protected void onResume(){super.onResume();foreground=true;upgrade.check(false);refresh();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
     int dp(int n){return Math.round(n*getResources().getDisplayMetrics().density);}
     void toast(String s){Toast.makeText(this,s,Toast.LENGTH_LONG).show();}
@@ -380,12 +380,10 @@ public class LiteActivity extends Activity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);box.addView(header);
         TextView title=new TextView(this);title.setText(name);title.setTextSize(20);title.setTextColor(0xff92f4da);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         if(id==null&&name.equals("Risu Manager Lite")){
+            chip(header,"앱 업데이트",upgrade.available(),upgrade::dialog);
+            chip(header,"버전 확인",false,this::checkVersions);
             if(upgrade.working){
-                spinner(header);
-                TextView label=new TextView(this);label.setText(upgrade.state);label.setTextColor(0xff80e6cb);header.addView(label);
-            }else{
-                if(upgrade.available())chip(header,"앱 업데이트",true,upgrade::dialog);
-                chip(header,"버전 확인",false,this::checkVersions);
+                for(int i=1;i<header.getChildCount();i++)header.getChildAt(i).setEnabled(false);
             }
         }
         if(id!=null){
@@ -425,6 +423,10 @@ public class LiteActivity extends Activity {
                 if(stopping || (jobs.containsKey(AC) && !"run".equals(jobs.get(AC)))){toast("진행 중인 작업을 기다려 주세요.");return;}
                 ArchiveControls.confirm(this,()->execute(ArchiveControls.ACTION,ArchiveControls.ID,profiles.get(AC)));
             });
+        }else if(id==null&&name.equals("Risu Manager Lite")&&upgrade.working){
+            LinearLayout line=new LinearLayout(this);line.setGravity(Gravity.CENTER_VERTICAL);
+            spinner(line);sub.setText("v"+upgrade.installed.versionName+"  /  "+upgrade.state);
+            line.addView(sub);box.addView(line);
         }else box.addView(sub);
         return box;
     }
@@ -567,6 +569,10 @@ public class LiteActivity extends Activity {
         LinearLayout top=card("Risu Manager Lite","v"+upgrade.installed.versionName+"  /  "+status);
         row(top,"Termux",(Runnable)this::terminal,ready?"＋ 프로필":"연결 설정",(Runnable)()->{if(ready)addProfile();else setup();},
             "앱 설정",(Runnable)this::tools);
+        TextView hint=new TextView(this);
+        hint.setText("처음 한 번은 Termux를 직접 실행해 주세요.");
+        hint.setTextSize(13);hint.setTextColor(0xffc1d1d3);hint.setPadding(dp(4),dp(5),0,dp(2));
+        top.addView(hint);
         if(!ready)return;
         network();
         List<String> cards=new ArrayList<>(profiles.keySet());

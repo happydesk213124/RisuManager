@@ -4,6 +4,13 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class RisuUpdateTest {
+    @Test public void migrateOnlySharedReleaseRepo(){
+        String shared="happydesk213124/RisuManager";
+        assertEquals(shared+"-Full",ManagerUpgrade.channel(shared,"Full"));
+        assertEquals(shared+"-Lite",ManagerUpgrade.channel(shared.toLowerCase(java.util.Locale.ROOT),"Lite"));
+        assertEquals("example/my-builds",ManagerUpgrade.channel("example/my-builds","Lite"));
+        assertEquals(shared+"-Full",ManagerUpgrade.channel(shared+"-Full","Full"));
+    }
     @Test public void releaseChannelsAreDistinct(){
         assertEquals("RisuManager-Full-0.128.0.apk",ManagerUpgrade.asset("Full","0.128.0"));
         assertEquals("RisuManager-Lite-0.128.0.apk",ManagerUpgrade.asset("Lite","0.128.0"));

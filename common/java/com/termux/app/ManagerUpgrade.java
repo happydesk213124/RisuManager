@@ -30,7 +30,20 @@ final class ManagerUpgrade {
         try{installed=a.getPackageManager().getPackageInfo(a.getPackageName(),PackageManager.GET_SIGNATURES);}
         catch(Exception e){throw new IllegalStateException(e);}
     }
-    String repo(){return pref.getString("repo",DEFAULT);}
+    static String channel(String stored,String edition){
+        return DEFAULT.equalsIgnoreCase(stored)?DEFAULT+"-"+edition:stored;
+    }
+    String repo(){return channel(pref.getString("repo",DEFAULT),edition);}
+    static JSONObject latest(String source,String edition)throws Exception{
+        if(source.equalsIgnoreCase(channel(DEFAULT,edition))){
+            try{
+                return RisuUpdate.readJson("https://github.com/"+source+"/releases/latest/download/latest.json");
+            }catch(Exception unavailable){
+                // Older or manually published releases may only have an APK.
+            }
+        }
+        return RisuUpdate.github(source+"/releases/latest");
+    }
     boolean available(){return !url.isEmpty();}
     String title(){return working?state:available()?"앱 업데이트 · "+version:"앱 업데이트";}
     static boolean validRepo(String s){return s.matches("[a-zA-Z0-9][a-zA-Z0-9-]{0,38}/[a-zA-Z0-9_][a-zA-Z0-9_.-]{0,99}");}
@@ -42,7 +55,7 @@ final class ManagerUpgrade {
         new Thread(()->{
             String message="등록된 릴리스 없음",next="",link="",digest="",body="";
             try{
-                JSONObject r=RisuUpdate.github(source+"/releases/latest");
+                JSONObject r=latest(source,edition);
                 if(r!=null){
                     String tag=r.getString("tag_name");
                     if(!RisuUpdate.numeric(tag))throw new IOException();
