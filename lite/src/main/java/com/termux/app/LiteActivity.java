@@ -56,7 +56,7 @@ public class LiteActivity extends Activity {
         scroll.addView(list);setContentView(scroll);
         LiteResult.current=new WeakReference<>(this);
         upgrade=new ManagerUpgrade(this,"Lite",this::render);
-        render();upgrade.check(false);
+        upgrade.check(false);render();
     }
     @Override protected void onResume(){super.onResume();foreground=true;refresh();}
     @Override protected void onDestroy(){handler.removeCallbacksAndMessages(null);super.onDestroy();}
@@ -93,7 +93,34 @@ public class LiteActivity extends Activity {
         handler.removeCallbacks(poll);
         send(true,ids.toArray(new String[0]));
     }
+    // Keep requests visible until Termux reports the new session state.
+    final Map<String,String> waiting=new HashMap<>();
+    final Map<String,Runnable> timeouts=new HashMap<>();
+    long fastUntil;
+    void clearRequest(String id){
+        waiting.remove(id);
+        Runnable timeout=timeouts.remove(id);
+        if(timeout!=null)handler.removeCallbacks(timeout);
+    }
+    void track(String id,String action){
+        waiting.put(id,action);
+        Runnable timeout=()->{
+            clearRequest(id);
+            toast("작업 상태를 확인하지 못했습니다. Termux 콘솔을 확인하세요.");
+            render();refresh();
+        };
+        timeouts.put(id,timeout);
+        handler.postDelayed(timeout,30000);
+        fastUntil=SystemClock.elapsedRealtime()+12000;
+        render();schedule(350);
+    }
+    void nextPoll(){
+        boolean fast=!waiting.isEmpty()||SystemClock.elapsedRealtime()<fastUntil;
+        schedule(fast?700:jobs.containsKey("@login")||jobs.containsValue("ts-serve")?3500:6000);
+    }
     void send(boolean bg,String... params){
+        boolean track=!params[0].equals("status")&&!params[0].equals("ac-token");
+        if(track&&waiting.containsKey(params[1]))return;
         if(checkSelfPermission(PERM)!=0){setup();return;}
         try{
             ArrayList<String> args=new ArrayList<>(Arrays.asList("-c",asset("lite.sh",false),"risu-lite"));
@@ -109,7 +136,7 @@ public class LiteActivity extends Activity {
                 .putExtra(CMD+"_COMMAND_LABEL",params[1]+" · "+params[0]).putExtra(CMD+"_PENDING_INTENT",pending);
             ComponentName c=Build.VERSION.SDK_INT>=26?startForegroundService(i):startService(i);
             if(c==null)throw new IOException();
-            if(!bg||params[0].equals("stop"))schedule(850);
+            if(track)track(params[1],params[0]);
         }catch(Exception e){ready=false;status="Termux 연결 설정을 확인하세요";render();}
     }
     private java.security.PrivateKey tokenKey;
@@ -154,8 +181,8 @@ public class LiteActivity extends Activity {
         if(action.equals("status")){
             ready=out.startsWith("OK\n")&&result.getInt("exitCode",-1)==0;
             status=ready?"Termux 연결됨":"Termux 연결 설정을 확인하세요";
-            if(ready)schedule(jobs.containsKey("@login")||jobs.containsValue("ts-serve")?3500:6000);
-            if(ready&&out.equals(lastSnapshot)&&!versions.isEmpty()&&list.getChildCount()>1)return;
+            if(!ready)for(String key:new ArrayList<>(waiting.keySet()))clearRequest(key);
+            if(ready&&out.equals(lastSnapshot)&&!versions.isEmpty()&&list.getChildCount()>1&&waiting.isEmpty()){nextPoll();return;}
             lastSnapshot=ready?out:"";
             jobs.clear();links.clear();online.clear();
             if(ready)for(String row:out.split("\n")){
@@ -167,9 +194,18 @@ public class LiteActivity extends Activity {
                     updates.remove(v[0]);check(v[0],v[1],v[3]);
                 }
             }
+            for(String key:new ArrayList<>(waiting.keySet())){
+                String request=waiting.get(key);
+                if("stop".equals(request)?!jobs.containsKey(key):request.equals(jobs.get(key)))clearRequest(key);
+            }
+            if(ready)nextPoll();
             forceCheck=false;render();return;
         }
         int code=result==null?-1:result.getInt("exitCode",-1);
+        if(action.equals(waiting.get(id))&&(!action.equals("stop")||code!=0)){
+            clearRequest(id);
+            render();
+        }
         if(action.equals("probe")){
             if(code==0&&out.startsWith("ts|"))probe(id,out);
             else toast("Termux 연결 상태를 확인하세요.");
@@ -296,6 +332,38 @@ public class LiteActivity extends Activity {
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-2,-2);lp.setMargins(dp(4),0,dp(6),0);
         header.addView(v,lp);
     }
+    void spinner(LinearLayout parent){
+        ProgressBar bar=new ProgressBar(this,null,android.R.attr.progressBarStyleSmall);
+        bar.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(0xff80e6cb));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(18),dp(18));
+        lp.rightMargin=dp(5);
+        parent.addView(bar,lp);
+    }
+    String progress(String id){
+        String action=waiting.getOrDefault(id,jobs.get(id));
+        if(action==null)return null;
+        switch(action){
+            case "stop":return id.startsWith("@https-")?"HTTPS 중지 중":"중지 중";
+            case "run":return online.contains(id)?null:"시작 중";
+            case "ts-run":
+                String state=versions.getOrDefault(TS,"");
+                return waiting.containsKey(TS)||"installed".equals(state)||"Starting".equals(state)?"시작 중":null;
+            case "ts-login":return "로그인 중";
+            case "probe":return "HTTPS 확인 중";
+            case "ts-serve":return links.containsKey(id)?null:"HTTPS 준비 중";
+            case "ts-install":case "install":return "설치 중";
+            case "update":return "업데이트 중";
+            case "ac-stop":return "강제 중지 중";
+            case "backups":return "목록 확인 중";
+            case "backup":return "백업 중";
+            case "reset":return "초기화 중";
+            default:return action.startsWith("restore:")?"복원 중":action.startsWith("delete:")?"삭제 중":"작업 중";
+        }
+    }
+    boolean locked(String id){
+        return waiting.containsKey(id)||waiting.containsKey("@https-"+id)||
+            (AC.equals(id)&&(waiting.containsKey(ArchiveControls.ID)||jobs.containsKey(ArchiveControls.ID)));
+    }
     void checkVersions(){
         lastSnapshot="";
         updates.clear();
@@ -312,12 +380,20 @@ public class LiteActivity extends Activity {
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);box.addView(header);
         TextView title=new TextView(this);title.setText(name);title.setTextSize(20);title.setTextColor(0xff92f4da);header.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         if(id==null&&name.equals("Risu Manager Lite")){
-            if(upgrade.available())chip(header,"앱 업데이트",true,upgrade::dialog);
-            chip(header,upgrade.working?"확인 중":"버전 확인",false,this::checkVersions);
+            if(upgrade.working){
+                spinner(header);
+                TextView label=new TextView(this);label.setText(upgrade.state);label.setTextColor(0xff80e6cb);header.addView(label);
+            }else{
+                if(upgrade.available())chip(header,"앱 업데이트",true,upgrade::dialog);
+                chip(header,"버전 확인",false,this::checkVersions);
+            }
         }
         if(id!=null){
             RisuUpdate update=updates.get(id);
-            if(update!=null&&update.newer)chip(header,"업데이트",true,()->{
+            String phase=progress(id);
+            if(phase==null)phase=progress("@https-"+id);
+            if(AC.equals(id)&&progress(ArchiveControls.ID)!=null)phase=progress(ArchiveControls.ID);
+            if(phase==null&&update!=null&&update.newer)chip(header,"업데이트",true,()->{
                 if(online.contains(id)||jobs.containsKey(id)||jobs.containsKey("@https-"+id)){
                     toast("서버와 HTTPS를 먼저 중지하세요.");return;
                 }
@@ -326,12 +402,11 @@ public class LiteActivity extends Activity {
             boolean up=online.contains(id),active=jobs.containsKey(id);
             TextView badge=new TextView(this);
             badge.setTextSize(12);
-            String job=jobs.get(id);
-            String state=up?(active?"실행 중":"외부 실행"):active?
-                ("run".equals(job)?"시작 중":"install".equals(job)?"설치 중":"update".equals(job)?"업데이트 중":"작업 중"):
+            String state=up?(active?"실행 중":"외부 실행"):
                 !Recipes.custom(id)&&"-".equals(versions.get(id))?"미설치":"중지됨";
-            badge.setText("●  "+state);
-            badge.setTextColor(up?0xff80e6cb:active?0xffffcf82:0xffadc1c9);
+            if(phase!=null)spinner(header);
+            badge.setText(phase!=null?phase:"●  "+state);
+            badge.setTextColor(phase!=null?0xffffcf82:up?0xff80e6cb:0xffadc1c9);
             header.addView(badge);
         }
         if(id!=null)favorites.button(header,id,name,this::render);
@@ -345,12 +420,18 @@ public class LiteActivity extends Activity {
             stop.setTextColor(0xffffecec);
             LinearLayout.LayoutParams lpStop=new LinearLayout.LayoutParams(0,dp(46),1);
             lpStop.setMargins(dp(2),0,dp(2),dp(3));infoRow.addView(stop,lpStop);
+            stop.setEnabled(!locked(id));
             stop.setOnClickListener(v->{
                 if(stopping || (jobs.containsKey(AC) && !"run".equals(jobs.get(AC)))){toast("진행 중인 작업을 기다려 주세요.");return;}
                 ArchiveControls.confirm(this,()->execute(ArchiveControls.ACTION,ArchiveControls.ID,profiles.get(AC)));
             });
         }else box.addView(sub);
         return box;
+    }
+    void lockRow(LinearLayout box){
+        LinearLayout line=(LinearLayout)box.getChildAt(box.getChildCount()-1);
+        for(int i=0;i<line.getChildCount();i++)line.getChildAt(i).setEnabled(false);
+        line.setAlpha(0.55f);
     }
     void row(LinearLayout box,Object... items){
         LinearLayout line=new LinearLayout(this);box.addView(line);
@@ -458,7 +539,10 @@ public class LiteActivity extends Activity {
     void network(){
         String state=versions.getOrDefault(TS,""),job=jobs.get(TS);
         boolean login=jobs.containsKey("@login"),running="Running".equals(state);
-        LinearLayout ts=card("Tailscale",login?"로그인 진행 중":"ts-install".equals(job)?"설치 중":running?"●  실행 중 · 연결됨":job!=null&&state.equals("installed")?"시작 중":tsLabel(state));
+        String phase=progress("@login");
+        if(phase==null)phase=progress(TS);
+        LinearLayout ts=card("Tailscale",phase!=null?phase:running?"●  실행 중 · 연결됨":tsLabel(state));
+        if(phase!=null)spinner((LinearLayout)ts.getChildAt(0));
         JSONObject empty=new JSONObject();
         if(login)link(ts,"@login");
         if("ts-install".equals(job)||"incomplete".equals(state))return;
@@ -472,8 +556,10 @@ public class LiteActivity extends Activity {
                 if(login)send(true,"stop","@login");else execute("ts-login","@login",empty);
             });
             if("ts-run".equals(job))Collections.addAll(buttons,"중지",(Runnable)()->send(true,"stop",TS));
-            if(!buttons.isEmpty())row(ts,buttons.toArray());
+            if(buttons.isEmpty())return;
+            row(ts,buttons.toArray());
         }
+        if(waiting.containsKey(TS)||waiting.containsKey("@login"))lockRow(ts);
     }
     void render(){
         if(isDestroyed())return;
@@ -493,7 +579,7 @@ public class LiteActivity extends Activity {
             boolean sharing=jobs.containsKey(https),running="run".equals(jobs.get(id));
             String info=up&&!running?"  /  포트 사용 중":custom?"  /  명령 프로필":u!=null?"  /  "+u.status:
                 version.equals("-")?"":"  /  "+version;
-            if(sharing)info+=links.containsKey(https)?" · HTTPS":" · HTTPS 준비 중";
+            if(sharing&&links.containsKey(https))info+=" · HTTPS";
             LinearLayout box=card(p.optString("name"),"로컬  ·  "+p.optInt("port")+info,id);
             boolean missing=!custom&&version.equals("-");
             List<Object> actions=new ArrayList<>();
@@ -504,6 +590,7 @@ public class LiteActivity extends Activity {
             else if(up||running)Collections.addAll(actions,"HTTPS",(Runnable)()->share(id));
             Collections.addAll(actions,"설정",(Runnable)()->settings(id));
             row(box,actions.toArray());
+            if(locked(id))lockRow(box);
             if(sharing)link(box,https);
         }
     }
